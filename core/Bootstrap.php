@@ -6,6 +6,9 @@ namespace LRV\Core;
 
 final class Bootstrap
 {
+    /** Tempo máximo de login (cookie e sessão no servidor): 7 dias. */
+    public const DURACAO_SESSAO = 604800;
+
     public static function iniciar(): void
     {
         $https = false;
@@ -53,15 +56,27 @@ final class Bootstrap
             @ini_set('session.use_trans_sid', '0');
             @ini_set('session.cookie_httponly', '1');
 
+            // Sessões ficam numa pasta própria do painel: na pasta padrão do sistema, a limpeza
+            // automática do PHP (e de outros sites do servidor) apagava a sessão em minutos.
+            $dirSessoes = dirname(__DIR__) . '/storage/sessions';
+            if (!is_dir($dirSessoes)) {
+                @mkdir($dirSessoes, 0700, true);
+            }
+            if (is_dir($dirSessoes) && is_writable($dirSessoes)) {
+                session_save_path($dirSessoes);
+            }
+
             session_set_cookie_params([
-                'lifetime' => 86400,
+                'lifetime' => self::DURACAO_SESSAO,
                 'path' => '/',
                 'secure' => $https,
                 'httponly' => true,
                 'samesite' => 'Lax',
             ]);
 
-            @ini_set('session.gc_maxlifetime', '86400');
+            @ini_set('session.gc_maxlifetime', (string) self::DURACAO_SESSAO);
+            @ini_set('session.gc_probability', '1');
+            @ini_set('session.gc_divisor', '1000');
 
             session_start();
         }

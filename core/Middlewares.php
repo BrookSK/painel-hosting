@@ -17,9 +17,9 @@ final class Middlewares
                 return Resposta::redirecionar('/equipe/entrar');
             }
 
-            // Verificar expiração de sessão por inatividade (24h)
+            // Expira só após 7 dias sem uso
             $lastActivity = (int) ($_SESSION['equipe_last_activity'] ?? 0);
-            $timeout = 86400; // 24 horas
+            $timeout = Bootstrap::DURACAO_SESSAO;
             if ($lastActivity > 0 && (time() - $lastActivity) > $timeout) {
                 $caminho = $req->caminho . (isset($_SERVER['QUERY_STRING']) && $_SERVER['QUERY_STRING'] !== '' ? '?' . $_SERVER['QUERY_STRING'] : '');
                 session_unset();
@@ -70,9 +70,9 @@ final class Middlewares
                 }
             }
 
-            // Verificar expiração de sessão por inatividade (24h)
+            // Expira só após 7 dias sem uso
             $lastActivity = (int) ($_SESSION['cliente_last_activity'] ?? 0);
-            $timeout = 86400; // 24 horas
+            $timeout = Bootstrap::DURACAO_SESSAO;
             if ($lastActivity > 0 && (time() - $lastActivity) > $timeout) {
                 $caminho = $req->caminho . (isset($_SERVER['QUERY_STRING']) && $_SERVER['QUERY_STRING'] !== '' ? '?' . $_SERVER['QUERY_STRING'] : '');
                 session_unset();
