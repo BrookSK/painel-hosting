@@ -12,6 +12,12 @@
 > **Ao lançar uma versão:** registre tudo aqui primeiro e depois escreva, no `CHANGELOG.md`,
 > só o que o cliente precisa saber.
 
+### Isentar cliente de cobrança (3.6.2)
+- Equipe → Clientes → ver: card "Isentar de cobrança" (`POST /equipe/clientes/isentar-cobranca`, `manage_billing`). Para cada assinatura não cancelada: cancela a recorrência no Asaas/Stripe (404/já cancelada conta como ok), grava `status='active'`, `next_due_date=NULL` e zera `asaas_subscription_id`/`stripe_subscription_id` (webhooks antigos deixam de achar a assinatura). Encerra jobs `suspender_vps` pendentes da VPS e enfileira `reativar_vps` se estiver `suspended_payment`. Se o gateway recusar, a assinatura não é isentada e o erro aparece no card. Auditoria `client.billing_exempt`
+- Aplicações (cliente): botão "Regerar SSL" (`POST /cliente/aplicacoes/regerar-ssl`, rate limit 5/300s) usando `NginxVhostService::regerarSSL` sem webroot
+- Login de equipe e cliente: 7 dias (`Bootstrap::DURACAO_SESSAO`); sessões em `storage/sessions` (a pasta padrão era limpa pelo GC de outros sites e derrubava a sessão em minutos)
+- Vhost de site estático: detecção de `dist`/`index.html` com `sudo -n` quando a pasta é isolada por cliente (antes caía na raiz e dava 403)
+
 ### Proxy de borda (Traefik) para servidor sem IP público (3.6.2) — migration 0102
 - Migration `2026_11_14_0102_servers_edge_proxy.sql` (número 0102 porque a 0101 está na branch `feature/isolamento-por-cliente`): `servers.edge_enabled`, `edge_ssh_host/port/user/password` (senha cifrada com `SshCrypto`), `edge_rules_dir`, `edge_backend_ip`, `edge_cert_resolver`
 - `EdgeProxyService`: grava `lrv-<dominio>.yml` (router `websecure` + `certResolver`, service `http://<ip interno>:80`, escrita atômica tmp+mv) na pasta do file provider do Traefik via SSH; remove ao excluir o vhost. Nunca toca arquivos sem prefixo `lrv-`
