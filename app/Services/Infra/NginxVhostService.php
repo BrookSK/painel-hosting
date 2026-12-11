@@ -280,6 +280,9 @@ final class NginxVhostService
             . ' --cert-file ' . escapeshellarg($certDir . '/cert.pem')
             . ' --key-file ' . escapeshellarg($certDir . '/privkey.pem')
             . ' --fullchain-file ' . escapeshellarg($certDir . '/fullchain.pem')
+            // Renovação automática do acme.sh também recarrega o Nginx (senão o cert novo fica
+            // no disco e o site continua entregando o antigo até vencer)
+            . ' --reloadcmd ' . escapeshellarg($this->getNginxReloadCmd($srv))
             . ' 2>&1';
         $installResult = $this->exec($ssh, $srv, $installCmd);
         $logs[] = 'Install cert: ' . trim($installResult['saida'] ?? '');
@@ -869,22 +872,43 @@ final class NginxVhostService
             $webroot = trim((string)($rr['saida'] ?? ''));
         }
 
-        if ($webroot === '') { $webroot = '/www/wwwroot/_lrv_acme'; $this->exec($ssh, $srv, $sudo . 'mkdir -p /www/wwwroot/_lrv_acme/.well-known/acme-challenge'); }
+        if ($webroot === '') {
+            $webroot = '/www/wwwroot/_lrv_acme';
+            $this->exec($ssh, $srv, $sudo . 'mkdir -p /www/wwwroot/_lrv_acme/.well-known/acme-challenge');
+            // Vhosts antigos de proxy não entregam a validação do Let's Encrypt (vai tudo para o
+            // app, que responde 404). Injeta a regra antes do "location /", com backup e nginx -t;
+            // se o teste falhar, devolve o vhost original.
+            $f = escapeshellarg($confFile);
+            $bak = escapeshellarg($confFile . '.lrv-bak');
+            $acmeCmd = 'if ' . $sudo . 'grep -q "acme-challenge" ' . $f . '; then echo lrv-acme-ok; else '
+                . $sudo . 'cp ' . $f . ' ' . $bak . ' && '
+                . $sudo . "sed -i '0,/location \\/ {/s##location ^~ /.well-known/acme-challenge/ { root /www/wwwroot/_lrv_acme; } location / {#' " . $f . ' && '
+                . '(' . $sudo . 'nginx -t >/dev/null 2>&1 || ' . $sudo . '/www/server/nginx/sbin/nginx -t >/dev/null 2>&1)'
+                . ' && (' . $sudo . $reloadCmd . ') >/dev/null 2>&1 && echo lrv-acme-ok'
+                . ' || (' . $sudo . 'mv -f ' . $bak . ' ' . $f . '; echo lrv-acme-falhou); fi';
+            $ra = $this->exec($ssh, $srv, $acmeCmd);
+            $logs[] = str_contains((string)($ra['saida'] ?? ''), 'lrv-acme-ok')
+                ? 'Validação do Let\'s Encrypt habilitada no vhost.'
+                : 'Aviso: não foi possível habilitar a validação no vhost.';
+        }
         $srv['_webroot'] = $webroot;
         $certResult = $this->emitirCertificado($ssh, $srv, $domain, $sudo);
         $logs = array_merge($logs, $certResult['logs']);
         $certDir = (string)($certResult['certDir'] ?? '');
 
-        // Se não reemitiu mas o cert existe no disco, usa o existente
+        // Se não reemitiu mas o cert existe no disco, só reaproveita se ainda for válido por
+        // mais de 1 dia (antes aceitava certificado vencido e o botão dizia "regerado").
         if ($certDir === '') {
             $certDirExistente = '/www/server/panel/vhost/cert/' . $domain;
-            $checkCert = 'if ' . $sudo . 'test -f ' . escapeshellarg($certDirExistente . '/fullchain.pem')
+            $fc = escapeshellarg($certDirExistente . '/fullchain.pem');
+            $checkCert = 'if ' . $sudo . 'test -f ' . $fc
                 . ' && ' . $sudo . 'test -f ' . escapeshellarg($certDirExistente . '/privkey.pem')
-                . '; then echo lrv-cert-existe; fi';
+                . ' && ' . $sudo . 'openssl x509 -checkend 86400 -noout -in ' . $fc . ' >/dev/null 2>&1'
+                . '; then echo lrv-cert-valido; fi';
             $rc = $this->exec($ssh, $srv, $checkCert);
-            if (str_contains((string)($rc['saida'] ?? ''), 'lrv-cert-existe')) {
+            if (str_contains((string)($rc['saida'] ?? ''), 'lrv-cert-valido')) {
                 $certDir = $certDirExistente;
-                $logs[] = 'Certificado existente reaproveitado.';
+                $logs[] = 'Certificado existente ainda válido, reaproveitado.';
             }
         }
 
