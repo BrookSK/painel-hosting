@@ -258,6 +258,39 @@ final class AplicacoesController
         return Resposta::redirecionar('/cliente/aplicacoes');
     }
 
+    /** Botão "Regerar SSL" da aplicação (WordPress etc.): reemite o certificado do domínio. */
+    public function regerarSsl(Requisicao $req): Resposta
+    {
+        $clienteId = Auth::clienteId();
+        if ($clienteId === null) return Resposta::json(['ok' => false, 'erro' => 'Não autenticado.'], 401);
+
+        $appId = (int)($req->post['app_id'] ?? 0);
+        $stmt = BancoDeDados::pdo()->prepare(
+            'SELECT a.domain, v.server_id FROM applications a INNER JOIN vps v ON v.id = a.vps_id
+             WHERE a.id = :id AND v.client_id = :c LIMIT 1'
+        );
+        $stmt->execute([':id' => $appId, ':c' => $clienteId]);
+        $app = $stmt->fetch();
+        if (!is_array($app)) return Resposta::json(['ok' => false, 'erro' => 'Aplicação não encontrada.'], 404);
+
+        $domain = strtolower(trim((string)($app['domain'] ?? '')));
+        if ($domain === '' || !\LRV\App\Services\Seguranca\ValidadorInfra::dominioValido($domain)) {
+            return Resposta::json(['ok' => false, 'erro' => 'Esta aplicação não tem um domínio configurado.']);
+        }
+
+        try {
+            // App em proxy (container): sem webroot -> usa a pasta comum de validação (acme)
+            $res = (new \LRV\App\Services\Infra\NginxVhostService())->regerarSSL((int)$app['server_id'], $domain, '');
+        } catch (\Throwable $e) {
+            return Resposta::json(['ok' => false, 'erro' => $e->getMessage()]);
+        }
+        if (!empty($res['ok'])) {
+            return Resposta::json(['ok' => true, 'mensagem' => 'Certificado SSL regerado para ' . $domain . '. Pode levar alguns segundos para o cadeado aparecer.']);
+        }
+        $det = trim(implode("\n", array_slice((array)($res['logs'] ?? []), -3)));
+        return Resposta::json(['ok' => false, 'erro' => ($res['erro'] ?? 'Não foi possível emitir o certificado. Confira se o domínio aponta para o servidor.') . ($det !== '' ? "\n\n" . mb_substr($det, 0, 600) : '')]);
+    }
+
     public function deletar(Requisicao $req): Resposta
     {
         $clienteId = Auth::clienteId();
