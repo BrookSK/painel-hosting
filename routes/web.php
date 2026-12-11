@@ -203,6 +203,7 @@ $roteador->post('/equipe/clientes/ocultar', [ClientesController::class, 'ocultar
 $roteador->post('/equipe/clientes/deletar', [ClientesController::class, 'deletar'], [Middlewares::exigirPermissao('manage_users')]);
 $roteador->post('/equipe/clientes/inativar', [ClientesController::class, 'inativar'], [Middlewares::exigirPermissao('manage_users')]);
 $roteador->post('/equipe/clientes/reativar', [ClientesController::class, 'reativar'], [Middlewares::exigirPermissao('manage_users')]);
+$roteador->post('/equipe/clientes/isentar-cobranca', [ClientesController::class, 'isentarCobranca'], [Middlewares::exigirPermissao('manage_billing')]);
 $roteador->post('/equipe/clientes/assinar-plano', [ClientesController::class, 'assinarPlano'], [Middlewares::exigirPermissao('manage_billing')]);
 $roteador->post('/equipe/clientes/gerar-link-pagamento', [ClientesController::class, 'gerarLinkPagamento'], [Middlewares::exigirPermissao('manage_billing')]);
 $roteador->post('/equipe/clientes/impersonar', [ClientesController::class, 'impersonar'], [Middlewares::exigirPermissao('manage_users')]);

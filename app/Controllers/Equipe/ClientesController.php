@@ -284,6 +284,95 @@ final class ClientesController
         return Resposta::redirecionar('/equipe/clientes/ver?id=' . $id);
     }
 
+    /**
+     * "Isentar de cobrança" (parceria/cortesia): cancela as recorrências no Asaas/Stripe,
+     * mantém as assinaturas ativas sem vencimento e religa VPS suspensas por pagamento.
+     * Sem o ID do gateway, webhooks antigos não acham mais a assinatura e não suspendem.
+     */
+    public function isentarCobranca(Requisicao $req): Resposta
+    {
+        $clienteId = (int)($req->post['client_id'] ?? 0);
+        if ($clienteId <= 0) return Resposta::texto('Dados inválidos.', 400);
+
+        $pdo = BancoDeDados::pdo();
+        $c = $pdo->prepare('SELECT id FROM clients WHERE id = :id');
+        $c->execute([':id' => $clienteId]);
+        if (!$c->fetch()) return Resposta::texto('Cliente não encontrado.', 404);
+
+        $s = $pdo->prepare("SELECT id, vps_id, asaas_subscription_id, stripe_subscription_id FROM subscriptions
+                            WHERE client_id = :c AND UPPER(status) <> 'CANCELED'");
+        $s->execute([':c' => $clienteId]);
+        $subs = $s->fetchAll() ?: [];
+        if ($subs === []) {
+            $_SESSION['flash_error'] = 'Este cliente não tem assinaturas ativas para isentar.';
+            return Resposta::redirecionar('/equipe/clientes/ver?id=' . $clienteId);
+        }
+
+        $asaas = null;
+        $falhas = [];
+        $isentadas = 0;
+        foreach ($subs as $sub) {
+            $asaasId = trim((string)($sub['asaas_subscription_id'] ?? ''));
+            $stripeId = trim((string)($sub['stripe_subscription_id'] ?? ''));
+            try {
+                if ($asaasId !== '') {
+                    $asaas ??= new \LRV\App\Services\Billing\Asaas\AsaasApi(new \LRV\App\Services\Http\ClienteHttp());
+                    try {
+                        $asaas->cancelarAssinatura($asaasId);
+                    } catch (\LRV\App\Services\Billing\Asaas\AsaasExcecao $e) {
+                        if ($e->status !== 404) throw $e;
+                    }
+                }
+                if ($stripeId !== '') {
+                    try {
+                        (new \LRV\App\Services\Billing\Stripe\StripeCheckoutService())->cancelarAssinatura($stripeId);
+                    } catch (\Throwable $e) {
+                        $m = strtolower($e->getMessage());
+                        if (!str_contains($m, 'no such subscription') && !str_contains($m, 'canceled') && !str_contains($m, 'resource_missing')) throw $e;
+                    }
+                }
+            } catch (\Throwable $e) {
+                // Não isenta sem cancelar no gateway: senão o cliente continua recebendo boleto
+                $falhas[] = 'Assinatura #' . (int)$sub['id'] . ': ' . $e->getMessage();
+                continue;
+            }
+
+            $pdo->prepare("UPDATE subscriptions SET status = 'active', next_due_date = NULL,
+                             asaas_subscription_id = NULL, stripe_subscription_id = NULL WHERE id = :id")
+                ->execute([':id' => (int)$sub['id']]);
+            $isentadas++;
+
+            // Encerra suspensões pendentes e religa a VPS se ela foi suspensa por falta de pagamento
+            $vpsId = (int)($sub['vps_id'] ?? 0);
+            if ($vpsId > 0) {
+                $jobs = $pdo->query("SELECT id, payload FROM jobs WHERE status = 'pending' AND type = 'suspender_vps' ORDER BY id DESC LIMIT 500")->fetchAll() ?: [];
+                foreach ($jobs as $j) {
+                    $p = json_decode((string)($j['payload'] ?? ''), true);
+                    if (is_array($p) && (int)($p['vps_id'] ?? 0) === $vpsId) {
+                        $pdo->prepare("UPDATE jobs SET status = 'completed', log = CONCAT(COALESCE(log,''), :m), updated_at = :u WHERE id = :id AND status = 'pending'")
+                            ->execute([':m' => "\n[CANCELADO] cliente isento de cobrança - " . date('Y-m-d H:i:s'), ':u' => date('Y-m-d H:i:s'), ':id' => (int)$j['id']]);
+                    }
+                }
+                $st = $pdo->prepare("SELECT status FROM vps WHERE id = :id AND deleted_at IS NULL");
+                $st->execute([':id' => $vpsId]);
+                if ((string)$st->fetchColumn() === 'suspended_payment') {
+                    try { (new RepositorioJobs())->criar('reativar_vps', ['vps_id' => $vpsId]); } catch (\Throwable) {}
+                }
+            }
+        }
+
+        (new AuditLogService())->registrar('team', \LRV\Core\Auth::equipeId(),
+            'client.billing_exempt', 'client', $clienteId,
+            ['assinaturas_isentadas' => $isentadas, 'falhas' => $falhas], $req);
+
+        if ($falhas !== []) {
+            $_SESSION['flash_error'] = 'Isentadas: ' . $isentadas . '. Não foi possível cancelar no gateway: ' . implode(' | ', $falhas);
+        } else {
+            $_SESSION['flash_success'] = 'Cliente isento de cobrança: ' . $isentadas . ' assinatura(s) sem novas cobranças e sem suspensão.';
+        }
+        return Resposta::redirecionar('/equipe/clientes/ver?id=' . $clienteId);
+    }
+
     public function assinarPlano(Requisicao $req): Resposta
     {
         $clienteId = (int)($req->post['client_id'] ?? 0);

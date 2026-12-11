@@ -246,6 +246,20 @@ if (in_array($delStatus, ['pending', 'running'], true)
     <?php endif; ?>
   </div>
 
+  <!-- Isentar de cobrança (parceria/cortesia) -->
+  <div class="card-new">
+    <div class="card-new-title">Isentar de cobrança</div>
+    <?php foreach (['flash_success' => '#16a34a', 'flash_error' => '#dc2626'] as $_fk => $_fc): if (!empty($_SESSION[$_fk])): ?>
+      <p style="font-size:13px;color:<?php echo $_fc; ?>;margin-bottom:8px;"><?php echo View::e((string)$_SESSION[$_fk]); unset($_SESSION[$_fk]); ?></p>
+    <?php endif; endforeach; ?>
+    <p style="font-size:12px;color:#64748b;margin-bottom:10px;">Para parceria ou cortesia. Cancela as cobranças recorrentes no Asaas/Stripe, mantém as assinaturas e as VPS ativas, para de gerar boletos e impede a suspensão por falta de pagamento. Se alguma VPS estiver suspensa por pagamento, ela é religada.</p>
+    <form method="POST" action="/equipe/clientes/isentar-cobranca" onsubmit="return confirm('Isentar este cliente de cobrança?\n\nAs cobranças recorrentes serão canceladas no gateway e ele não receberá mais boletos. Para voltar a cobrar, será preciso criar uma nova assinatura paga.')">
+      <input type="hidden" name="_csrf" value="<?php echo View::e(\LRV\Core\Csrf::token()); ?>" />
+      <input type="hidden" name="client_id" value="<?php echo (int)$cliente['id']; ?>" />
+      <button type="submit" class="botao" style="width:100%;background:#0ea5e9;">Isentar de cobrança</button>
+    </form>
+  </div>
+
   <!-- Assinar plano -->
   <?php if (!empty($planos)): ?>
   <div class="card-new">
